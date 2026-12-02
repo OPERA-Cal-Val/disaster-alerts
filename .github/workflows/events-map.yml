@@ -5,7 +5,8 @@ name: Events Map
 # schedule only needs to keep the snapshot (and its NWS zone outlines) current.
 on:
   schedule:
-    - cron: '*/10 * * * *'
+    # Off the top of the hour, where GitHub delays or drops scheduled runs most.
+    - cron: '3,13,23,33,43,53 * * * *'
   workflow_dispatch:
   push:
     branches: [main]
@@ -33,12 +34,12 @@ jobs:
     timeout-minutes: 10
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -47,7 +48,7 @@ jobs:
         run: pip install ".[viewer]"
 
       - name: Restore NWS zone outlines
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/nws_zones
           key: nws-zones-${{ github.run_id }}
@@ -65,13 +66,27 @@ jobs:
           touch site/.nojekyll
 
       - name: Configure Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Upload site artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: ./site
 
+      # deploy-pages looks up the artifact <1 s after upload and sometimes finds none yet.
+      - name: Wait for artifact to be listed
+        run: sleep 10
+
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+
+      - name: Wait before retrying deploy
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 60
+
+      - name: Deploy to GitHub Pages (retry)
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v5
